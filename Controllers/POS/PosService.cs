@@ -2008,9 +2008,9 @@ namespace Api_BuildTech.Controllers.POS
                     WHERE f.IdEntreprise = @IdEntreprise
                       AND CAST(f.DateCreation AS DATE) >= @DateDebut
                       AND CAST(f.DateCreation AS DATE) <= @DateFin
-                      AND f.EstAnnuler = 0
-                      AND f.EstSupprimer = 0
-                      AND dt.estSupprimer = 0";
+                      AND ISNULL(f.EstAnnuler, 0) = 0
+                      AND ISNULL(f.EstSupprimer, 0) = 0
+                      AND ISNULL(dt.estSupprimer, 0) = 0";
 
                 int totalLignes = 0;
                 decimal quantiteTotalVendue = 0, montantTotalVendu = 0;
@@ -2090,7 +2090,6 @@ namespace Api_BuildTech.Controllers.POS
                 return new RapportVentesQuantiteDto { Lignes = new List<RapportVentesQuantiteLigneDto>() };
             }
         }
-
         /// <summary>
         /// Générer Rapport Stock
         /// </summary>
