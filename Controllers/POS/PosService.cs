@@ -2145,8 +2145,8 @@ namespace Api_BuildTech.Controllers.POS
                 decimal stockTotalArticles = 0;
                 using (var cmd = new SqlCommand(@"
                     SELECT COUNT(*), ISNULL(SUM(CAST(StockActuel AS DECIMAL(18, 2))), 0)
-                    FROM V_STOCK_ARTICLES_ENTREPRISE AND Etat = 'Actif'
-                    WHERE IdEntreprise = @IdEntreprise", conn))
+                    FROM V_STOCK_ARTICLES_ENTREPRISE 
+                    WHERE IdEntreprise = @IdEntreprise AND Etat = 'Actif'", conn))
                 {
                     cmd.Parameters.AddWithValue("@IdEntreprise", entrepriseId);
                     using var r = await cmd.ExecuteReaderAsync();
