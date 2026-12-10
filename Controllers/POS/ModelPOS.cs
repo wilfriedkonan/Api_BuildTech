@@ -583,6 +583,7 @@ public class RapportRequest
 /// </summary>
 public class RapportVentesLigneDto
 {
+    public Guid Id { get; set; }
     public DateTime Date { get; set; }
     public string NumeroFacture { get; set; }
     public string Designation { get; set; }

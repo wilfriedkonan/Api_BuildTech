@@ -1611,18 +1611,47 @@ namespace Api_BuildTech.Controllers.POS
         /// </summary>
         private async Task<StockMaj> AjusterStockAsync(SqlConnection conn, SqlTransaction tx, Guid entrepriseId, Guid idArticle, decimal delta)
         {
-            // STOCK porte des triggers (CDC de synchronisation) : OUTPUT doit alors etre "INTO" une variable table.
+            var stock = await TenterAjusterStockAsync(conn, tx, entrepriseId, idArticle, delta);
+            if (stock.Trouve) return stock;
+
+            // Aucune ligne STOCK : on la cree a partir de l'historique des mouvements.
+            _logger.LogWarning($"[STOCK] Aucune ligne STOCK pour l'article {idArticle} (entreprise {entrepriseId}) : creation depuis les mouvements.");
+
+            using (var cmd = new SqlCommand(@"
+        DECLARE @base DECIMAL(18, 3);
+        SELECT @base = ISNULL(SUM(
+                   CASE WHEN LTRIM(TypeMouvement) LIKE 'Entr%'   THEN ISNULL(Quantite, 0)
+                        WHEN LTRIM(TypeMouvement) LIKE 'Sortie%' THEN -ISNULL(Quantite, 0)
+                        ELSE 0 END), 0)
+          FROM MOUVEMENT_STOCK
+         WHERE IdArticle = @IdArticle AND IdEntreprise = @IdEntreprise
+           AND (Etat IS NULL OR Etat NOT IN (N'Annulé', N'Supprimer'));
+
+        IF NOT EXISTS (SELECT 1 FROM STOCK WHERE IdArticle = @IdArticle AND IdEntreprise = @IdEntreprise)
+            INSERT INTO STOCK (Id, IdEntreprise, IdArticle, Quantite, StockActuel, Etat, DateCreation, DateModification)
+            VALUES (NEWID(), @IdEntreprise, @IdArticle, @base, @base, N'Actif', @Now, @Now);", conn, tx))
+            {
+                cmd.Parameters.AddWithValue("@IdArticle", idArticle);
+                cmd.Parameters.AddWithValue("@IdEntreprise", entrepriseId);
+                cmd.Parameters.AddWithValue("@Now", DateTime.Now);
+                await cmd.ExecuteNonQueryAsync();
+            }
+
+            return await TenterAjusterStockAsync(conn, tx, entrepriseId, idArticle, delta);
+        }
+        private async Task<StockMaj> TenterAjusterStockAsync(SqlConnection conn, SqlTransaction tx, Guid entrepriseId, Guid idArticle, decimal delta)
+        {
             using var cmd = new SqlCommand(@"
-                DECLARE @r TABLE (Avant DECIMAL(28, 6) NULL, Apres DECIMAL(28, 6) NULL, IdStock UNIQUEIDENTIFIER NULL);
+        DECLARE @r TABLE (Avant DECIMAL(28, 6) NULL, Apres DECIMAL(28, 6) NULL, IdStock UNIQUEIDENTIFIER NULL);
 
-                UPDATE TOP (1) STOCK
-                   SET Quantite = ISNULL(Quantite, 0) + @Delta,
-                       DateModification = @Now
-                OUTPUT deleted.Quantite, inserted.Quantite, inserted.Id INTO @r (Avant, Apres, IdStock)
-                 WHERE IdArticle = @IdArticle AND IdEntreprise = @IdEntreprise;
+        UPDATE TOP (1) STOCK
+           SET Quantite = ISNULL(Quantite, 0) + @Delta,
+               DateModification = @Now
+        OUTPUT ISNULL(deleted.Quantite, 0), inserted.Quantite, inserted.Id INTO @r (Avant, Apres, IdStock)
+         WHERE IdArticle = @IdArticle AND IdEntreprise = @IdEntreprise;
 
-                SELECT Avant, Apres, IdStock FROM @r;", conn, tx);
-            cmd.Parameters.AddWithValue("@Delta", delta);
+        SELECT Avant, Apres, IdStock FROM @r;", conn, tx);
+            cmd.Parameters.Add(ParamDecimal("@Delta", delta));
             cmd.Parameters.AddWithValue("@Now", DateTime.Now);
             cmd.Parameters.AddWithValue("@IdArticle", idArticle);
             cmd.Parameters.AddWithValue("@IdEntreprise", entrepriseId);
@@ -1630,9 +1659,9 @@ namespace Api_BuildTech.Controllers.POS
             using var reader = await cmd.ExecuteReaderAsync();
             if (!await reader.ReadAsync()) return new StockMaj(false, null, null, null);
 
-            decimal? avant = reader.IsDBNull(0) ? null : Convert.ToDecimal(reader.GetValue(0));
-            decimal? apres = reader.IsDBNull(1) ? null : Convert.ToDecimal(reader.GetValue(1));
-            Guid? idStock = reader.IsDBNull(2) ? null : reader.GetGuid(2);
+            decimal? avant = reader.IsDBNull(0) ? (decimal?)null : Convert.ToDecimal(reader.GetValue(0));
+            decimal? apres = reader.IsDBNull(1) ? (decimal?)null : Convert.ToDecimal(reader.GetValue(1));
+            Guid? idStock = reader.IsDBNull(2) ? (Guid?)null : reader.GetGuid(2);
             return new StockMaj(true, avant, apres, idStock);
         }
 
@@ -1641,22 +1670,22 @@ namespace Api_BuildTech.Controllers.POS
         /// relie a la ligne de facture pour pouvoir etre annule). Meme code pour le CAS 1 et le CAS 2.
         /// </summary>
         private async Task CreerSortieStockVenteAsync(
-            SqlConnection conn, SqlTransaction tx, Guid entrepriseId, Guid userId, DateTime date,
-            string reference, Guid idArticle, Guid? idDetailTransaction, decimal quantite, decimal prixUnitaireHT)
+         SqlConnection conn, SqlTransaction tx, Guid entrepriseId, Guid userId, DateTime date,
+         string reference, Guid idArticle, Guid? idDetailTransaction, decimal quantite, decimal prixUnitaireHT)
         {
             var stock = await AjusterStockAsync(conn, tx, entrepriseId, idArticle, -quantite);
 
             using var cmd = new SqlCommand(@"
-                INSERT INTO MOUVEMENT_STOCK (
-                    Id, DateTransaction, IdArticle, EstAvarier, TypeMouvement, idDetailTransaction,
-                    idUtilsateur, IdEntreprise, IdStock, Etat, Quantite, PrixUnitaire, Montant, PrixTotal,
-                    QuantiteAvant, QuantiteApres, Reference, Commentaire, Motif, Utilisateur
-                )
-                VALUES (
-                    NEWID(), @DateTransaction, @IdArticle, 0, 'Sortie', @idDetailTransaction,
-                    @idUtilsateur, @IdEntreprise, @IdStock, 'Actif', @Quantite, @PrixUnitaire, @Montant, @Montant,
-                    @QuantiteAvant, @QuantiteApres, @Reference, 'Sortie POS - Vente', 'Paiement', 'POS'
-                )", conn, tx);
+        INSERT INTO MOUVEMENT_STOCK (
+            Id, DateTransaction, IdArticle, EstAvarier, TypeMouvement, idDetailTransaction,
+            idUtilsateur, IdEntreprise, IdStock, Etat, Quantite, PrixUnitaire, Montant, PrixTotal,
+            QuantiteAvant, QuantiteApres, QuanteStockage, Reference, Commentaire, Motif, Utilisateur
+        )
+        VALUES (
+            NEWID(), @DateTransaction, @IdArticle, 0, 'Sortie', @idDetailTransaction,
+            @idUtilsateur, @IdEntreprise, @IdStock, 'Actif', @Quantite, @PrixUnitaire, @Montant, @Montant,
+            @QuantiteAvant, @QuantiteApres, @QuantiteApres, @Reference, 'Sortie POS - Vente', 'Paiement', 'POS'
+        )", conn, tx);
 
             cmd.Parameters.AddWithValue("@DateTransaction", date);
             cmd.Parameters.AddWithValue("@IdArticle", idArticle);
@@ -1664,16 +1693,22 @@ namespace Api_BuildTech.Controllers.POS
             cmd.Parameters.AddWithValue("@idUtilsateur", userId);
             cmd.Parameters.AddWithValue("@IdEntreprise", entrepriseId);
             AddParameter(cmd, "@IdStock", stock.IdStock);
-            cmd.Parameters.AddWithValue("@Quantite", quantite);
+            cmd.Parameters.Add(ParamDecimal("@Quantite", quantite));
             cmd.Parameters.AddWithValue("@PrixUnitaire", prixUnitaireHT);
             cmd.Parameters.AddWithValue("@Montant", quantite * prixUnitaireHT);
-            AddParameter(cmd, "@QuantiteAvant", stock.Avant);
-            AddParameter(cmd, "@QuantiteApres", stock.Apres);
+            cmd.Parameters.Add(ParamDecimal("@QuantiteAvant", stock.Avant));
+            cmd.Parameters.Add(ParamDecimal("@QuantiteApres", stock.Apres));
             cmd.Parameters.AddWithValue("@Reference", reference);
 
             await cmd.ExecuteNonQueryAsync();
         }
-
+        private static SqlParameter ParamDecimal(string nom, decimal? valeur)
+        => new SqlParameter(nom, System.Data.SqlDbType.Decimal)
+        {
+            Precision = 18,
+            Scale = 3,
+            Value = valeur.HasValue ? (object)valeur.Value : DBNull.Value
+        };
         // ====================================================================
         // CALCUL D'UNE LIGNE - meme logique que la caisse (NouvelleFacture / MagasinPos)
         //   - prix de vente saisi TTC ; HT unitaire = TTC / (1 + taux), arrondi a 2
@@ -1931,7 +1966,7 @@ namespace Api_BuildTech.Controllers.POS
                 // ETAPE 2 : la page demandee
                 var lignes = new List<RapportVentesLigneDto>();
                 using (var cmd = new SqlCommand(@"
-                    SELECT f.DateCreation, f.NumeroFacture, f.Designation, f.Total_final, COALESCE(u.Nom, cw.Nom) AS NomUtilisateur
+                    SELECT f.id, f.DateCreation, f.NumeroFacture, f.Designation, f.Total_final, COALESCE(u.Nom, cw.Nom) AS NomUtilisateur
                     FROM FACTURE f
                     LEFT JOIN UTILISATEURS u ON f.idUtilisateur = u.Id      -- caissier local (synchronise)
                     LEFT JOIN COMPTES_WEB cw ON f.idUtilisateur = cw.Id     -- compte web
@@ -1955,10 +1990,11 @@ namespace Api_BuildTech.Controllers.POS
                     {
                         lignes.Add(new RapportVentesLigneDto
                         {
-                            Date = reader.GetDateTime(0),
+                            Id = reader.GetGuid(reader.GetOrdinal("id")),
+                            Date = reader.GetDateTime(1),
                             NumeroFacture = ReadNullableString(reader, "NumeroFacture") ?? "-",
                             Designation = ReadNullableString(reader, "Designation") ?? "-",
-                            MontantTotal = ReadDec(reader, 3),
+                            MontantTotal = ReadDec(reader, 4),
                             NomUtilisateur = ReadNullableString(reader, "NomUtilisateur")
                         });
                     }
@@ -2109,7 +2145,7 @@ namespace Api_BuildTech.Controllers.POS
                 decimal stockTotalArticles = 0;
                 using (var cmd = new SqlCommand(@"
                     SELECT COUNT(*), ISNULL(SUM(CAST(StockActuel AS DECIMAL(18, 2))), 0)
-                    FROM V_STOCK_ARTICLES_ENTREPRISE
+                    FROM V_STOCK_ARTICLES_ENTREPRISE AND Etat = 'Actif'
                     WHERE IdEntreprise = @IdEntreprise", conn))
                 {
                     cmd.Parameters.AddWithValue("@IdEntreprise", entrepriseId);
@@ -2130,7 +2166,7 @@ namespace Api_BuildTech.Controllers.POS
                 using (var cmd = new SqlCommand(@"
                     SELECT Designation, CodeArticle, CAST(ISNULL(StockActuel, 0) AS DECIMAL(18, 2)) AS StockActuel
                     FROM V_STOCK_ARTICLES_ENTREPRISE
-                    WHERE IdEntreprise = @IdEntreprise
+                    WHERE IdEntreprise = @IdEntreprise AND Etat = 'Actif'
                     ORDER BY Designation ASC
                     OFFSET @Skip ROWS
                     FETCH NEXT @Take ROWS ONLY", conn))
