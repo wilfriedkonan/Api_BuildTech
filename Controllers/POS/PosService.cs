@@ -2129,7 +2129,8 @@ namespace Api_BuildTech.Controllers.POS
         /// <summary>
         /// Générer Rapport Stock
         /// </summary>
-        public async Task<RapportStockDto> GetRapportStockAsync(int page = 1)
+        /// <summary>Rapport de stock. <paramref name="toutesLesLignes"/> = true : tout le stock sans pagination (PDF) ; false : 10 lignes par page (grille JSON).</summary>
+        public async Task<RapportStockDto> GetRapportStockAsync(int page = 1, bool toutesLesLignes = false)
         {
             try
             {
@@ -2157,7 +2158,8 @@ namespace Api_BuildTech.Controllers.POS
                     }
                 }
 
-                int totalPages = (int)Math.Ceiling((double)totalLignes / lignesParPage);
+                int totalPages = toutesLesLignes ? 1 : (int)Math.Ceiling((double)totalLignes / lignesParPage);
+                if (toutesLesLignes) page = 1;   // PDF : TOUT le stock sur un seul "bloc", sans pagination
                 if (page < 1) page = 1;
                 if (page > totalPages && totalPages > 0) page = totalPages;
                 int skip = (page - 1) * lignesParPage;
@@ -2173,7 +2175,7 @@ namespace Api_BuildTech.Controllers.POS
                 {
                     cmd.Parameters.AddWithValue("@IdEntreprise", entrepriseId);
                     cmd.Parameters.AddWithValue("@Skip", skip);
-                    cmd.Parameters.AddWithValue("@Take", lignesParPage);
+                    cmd.Parameters.AddWithValue("@Take", toutesLesLignes ? Math.Max(totalLignes, 1) : lignesParPage);
 
                     using var reader = await cmd.ExecuteReaderAsync();
                     while (await reader.ReadAsync())

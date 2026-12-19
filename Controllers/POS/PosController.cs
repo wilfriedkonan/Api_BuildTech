@@ -626,7 +626,8 @@ namespace Api_BuildTech.Controllers.POS
             {
                 _logger.LogInformation($"📊 Rapport Stock, Page {page}");
 
-                var rapport = await _posService.GetRapportStockAsync(page);
+                // PDF : TOUT le stock (sans pagination) ; JSON (grille) : une page à la fois
+                var rapport = await _posService.GetRapportStockAsync(page, toutesLesLignes: downloadPDF);
 
                 if (!downloadPDF)
                 {

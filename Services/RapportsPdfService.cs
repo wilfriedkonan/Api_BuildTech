@@ -250,7 +250,7 @@ namespace Api_BuildTech.Services
                 var page = document.AddPage();
                 page.Size = PageSize.A4;
 
-                using var gfx = XGraphics.FromPdfPage(page);
+                var gfx = XGraphics.FromPdfPage(page); // recréé à chaque nouvelle page
                 float yPosition = MARGIN_TOP;
 
                 // En-tête
@@ -287,9 +287,15 @@ namespace Api_BuildTech.Services
                 {
                     if (yPosition > PAGE_HEIGHT - MARGIN_BOTTOM - 30)
                     {
+                        // Nouvelle page : il faut aussi un nouveau XGraphics, sinon tout se dessine sur la page 1
+                        gfx.Dispose();
                         page = document.AddPage();
                         page.Size = PageSize.A4;
+                        gfx = XGraphics.FromPdfPage(page);
                         yPosition = MARGIN_TOP;
+
+                        // Répéter l'en-tête du tableau sur chaque page
+                        yPosition = DrawTableHeader(gfx, headers, columnWidths, yPosition);
                     }
 
                     var values = new[]
@@ -302,8 +308,16 @@ namespace Api_BuildTech.Services
                     yPosition = DrawTableRow(gfx, values, columnWidths, yPosition);
                 }
 
-                // Pied de page
-                DrawFooter(gfx, $"Page {document.PageCount} - {DateTime.Now:dd/MM/yyyy HH:mm}", page);
+                gfx.Dispose();
+
+                // Pied de page sur CHAQUE page : "Page X / N"
+                var dateImpression = DateTime.Now;
+                for (int i = 0; i < document.PageCount; i++)
+                {
+                    var pageFooter = document.Pages[i];
+                    using var gfxFooter = XGraphics.FromPdfPage(pageFooter);
+                    DrawFooter(gfxFooter, $"Page {i + 1} / {document.PageCount} - {dateImpression:dd/MM/yyyy HH:mm}", pageFooter);
+                }
 
                 using var stream = new MemoryStream();
                 document.Save(stream, false);
