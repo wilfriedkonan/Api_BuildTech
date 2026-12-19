@@ -7872,13 +7872,19 @@
             "type": "string",
             "nullable": true
           },
-          "telephone": {
+          "idOrganisation": {
             "type": "string",
+            "format": "uuid",
             "nullable": true
           },
           "idEntreprise": {
             "type": "string",
-            "format": "uuid"
+            "format": "uuid",
+            "nullable": true
+          },
+          "role": {
+            "type": "string",
+            "nullable": true
           },
           "idRole": {
             "type": "string",
@@ -9066,7 +9072,7 @@
             "type": "string",
             "nullable": true
           },
-          "telephone": {
+          "role": {
             "type": "string",
             "nullable": true
           },
